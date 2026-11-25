@@ -21,6 +21,8 @@ Each folder contains these files:
 - `knn_*.json` holds the top-10 results of every build, which `summarize.py` uses to score recall.
 - `run.log` is the harness log. The Redis log lines are in the v2.0.2 folder.
 
+`published/2026-11-23-c7g.4xlarge/` holds a second, smaller run on an AWS c7g.4xlarge (16 vCPUs), with each engine on 12 cores and Redis at 8 search workers, in the same layout. It checks whether the results depend on machine size or on Redis's search-worker count. Rerun it with `PROFILE=c7g4x` (see step 3 below).
+
 ### Test environment
 
 | Item | Value |
@@ -156,6 +158,19 @@ On the same instance type and image versions, expect most cells to land close to
 - **Recall looks wrong.** Redis FLAT must run before anything else, because its results are the ground truth. `run_all.sh` and `run_local.sh` already run it first.
 - **`tables.md` has no "Harness check" line.** That check needs the corpus in `data/`. It is skipped when you summarize results on a machine that does not have the dataset, such as your laptop after `ec2.sh fetch`.
 
+## LlamaIndex compatibility test
+
+`compat/llamaindex_e2e.py` runs the five official LlamaIndex Redis packages end to end against one engine: the vector store (create, add, KNN, tag and text filters, delete, overwrite, and drop), the KV store, the docstore, the index store, and the chat store. This is the test behind the compatibility table in the blog post. It needs Python 3.12 and only the packages in `compat/requirements.txt`, not the benchmark dataset:
+
+```bash
+uv venv --python 3.12 .venv-compat && uv pip install -p .venv-compat/bin/python -r compat/requirements.txt
+docker run -d --name compat -p 6420:6379 docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0
+.venv-compat/bin/python compat/llamaindex_e2e.py redis://127.0.0.1:6420
+docker rm -f compat
+```
+
+Swap the image to test another engine, for example `redis:8.8.4`, `valkey/valkey-bundle:9.2.0`, or `eqalpha/keydb:latest`. In November 2026, Dragonfly v2.1.0 and Redis 8.8.4 passed every step. Valkey 9.2.0 passed everything except creating an HNSW index (it rejects the `EPSILON` attribute redisvl sends) and dropping an index with its documents (`FT.DROPINDEX ... DD`). KeyDB 6.3.4 passed the four non-vector packages and has no `FT.*` commands.
+
 ## Method
 
 - **Dataset:** `yosefw/msmarco-500k-embeddings` (384-dim FLOAT32, COSINE). Rows 0-499,999 are the corpus and rows 500,000-500,499 are the 500 held-out queries.
@@ -186,6 +201,7 @@ On the same instance type and image versions, expect most cells to land close to
 | `run_all.sh` | Runs the full matrix on a 32-vCPU Linux host. |
 | `run_local.sh` | Runs the full 500K matrix on a Mac, scaled to six engine threads. |
 | `ec2.sh` | Launches, runs, fetches, and terminates an AWS instance from your laptop. |
+| `compat/llamaindex_e2e.py` | Runs the five LlamaIndex Redis packages end to end against one engine. |
 
 `raw.csv` has one row per measurement, with columns `label, engine, version, image, algo, n, metric, filter, clients, run, value`. The metrics are `ingest_wall_s`, `ingest_hset_s`, `used_memory_bytes`, `used_memory_rss_bytes`, `search_ops_s`, `repl_data_sync_s`, and `repl_index_ready_s`.
 
