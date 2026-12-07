@@ -4,6 +4,8 @@
 #   on 24-31, Redis 24 io-threads / 16 search workers (its maximum).
 # PROFILE=c7g4x: c7g.4xlarge, engine on cores 0-11, client and replica on 12-15,
 #   Redis 12 io-threads / 8 search workers (same 3:2 ratio). Directional only.
+# PROFILE=c7g4x-w16: the c7g4x layout with Redis at 16 search workers (its
+#   maximum). Redis only, since Dragonfly does not use search workers.
 # Persistence is off. Redis FLAT runs first because its top-10 results are the
 # recall ground truth.
 set -euo pipefail
@@ -12,6 +14,7 @@ PROFILE="${PROFILE:-full}"
 case "$PROFILE" in
   full)  ECPU=0-23; ACPU=24-31; THREADS=24; WORKERS=16; RES=results ;;
   c7g4x) ECPU=0-11; ACPU=12-15; THREADS=12; WORKERS=8;  RES=results-c7g4x ;;
+  c7g4x-w16) ECPU=0-11; ACPU=12-15; THREADS=12; WORKERS=16; RES=results-c7g4x-w16; REDIS_ONLY=1 ;;
   *) echo "unknown PROFILE $PROFILE"; exit 1 ;;
 esac
 RES21="$RES-v21"
@@ -38,6 +41,15 @@ $DOCKER pull -q docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0
 nproc; lscpu | grep -E "Model name|^CPU\(s\)"
 
 mkdir -p "$RES"
+if [ "${REDIS_ONLY:-0}" = 1 ]; then
+  for algo in flat hnsw; do
+    sudo -E .venv/bin/python bench.py --engine redis --algo "$algo" --n 500000 \
+      $PIN --network host --out "$RES" --label "$PROFILE" 2>&1 | tee -a "$RES/run.log" || echo "COMBO FAILED: redis $algo" | tee -a "$RES/run.log"
+  done
+  sudo chown -R "$USER" "$RES"
+  echo "RUN COMPLETE"
+  exit 0
+fi
 # First pass: Redis 8.8.4 and Dragonfly v2.0.2.
 for combo in "redis flat" "redis hnsw" "dragonfly flat" "dragonfly hnsw"; do
   set -- $combo

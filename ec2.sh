@@ -24,6 +24,7 @@ PROFILE="${PROFILE:-full}"
 case "$PROFILE" in
   full)  TYPE="c7g.8xlarge"; RES=results ;;
   c7g4x) TYPE="c7g.4xlarge"; RES=results-c7g4x ;;
+  c7g4x-w16) TYPE="c7g.4xlarge"; RES=results-c7g4x-w16 ;;
   *) echo "unknown PROFILE $PROFILE"; exit 1 ;;
 esac
 NAME="llamaindex-dfly-bench"
