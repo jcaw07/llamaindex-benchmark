@@ -23,6 +23,8 @@ Each folder contains these files:
 
 `published/2026-11-23-c7g.4xlarge/` holds a second, smaller run on an AWS c7g.4xlarge (16 vCPUs), with each engine on 12 cores and Redis at 8 search workers, in the same layout. It checks whether the results depend on machine size or on Redis's search-worker count. Rerun it with `PROFILE=c7g4x` (see step 3 below).
 
+`published/2026-12-07-c7g.4xlarge-redis-16-workers/` reruns Redis on the same c7g.4xlarge layout with 16 search workers, its maximum. Dragonfly does not use search workers, so its tables reuse the Dragonfly v2.1.0 rows from the 2026-11-23 run. Rerun it with `PROFILE=c7g4x-w16`, which runs Redis only.
+
 ### Test environment
 
 | Item | Value |
@@ -86,7 +88,7 @@ cp .env.example .env
 |---|---|
 | `AWS_PROFILE` | The AWS CLI profile to use. Leave it empty to use your default profile. |
 | `REGION` | The region to launch in. The published run used `us-east-1`. |
-| `PROFILE` | `full` launches a c7g.8xlarge, the published setup. `c7g4x` launches a c7g.4xlarge for a cheaper, directional run. |
+| `PROFILE` | `full` launches a c7g.8xlarge, the published setup. `c7g4x` launches a c7g.4xlarge for a cheaper, directional run. `c7g4x-w16` does the same with Redis only, at 16 search workers. |
 
 Don't put access keys in `.env`; the CLI sign-in in step 1 handles credentials. `.env` is gitignored. Values you set on the command line, such as `PROFILE=c7g4x ./ec2.sh up`, take precedence over `.env`.
 
@@ -187,7 +189,7 @@ Results as of November 30, 2026:
 - **Index:** FLAT, or HNSW with `M 16 EF_CONSTRUCTION 200 EF_RUNTIME 10`, both COSINE, `ON HASH PREFIX 1 li:`.
 - **Ingest:** eight client processes each pipeline batches of 200 `HSET`s into a fresh container. Commands are encoded before the clock starts. The index is ready when `FT.INFO` reports `num_docs` equal to N, `indexing` 0, and `percent_indexed` 1, polled every 10 ms. Memory (`used_memory`, `used_memory_rss`) is read right after each build.
 - **Search:** plain KNN (`*=>[KNN 10 @vector $vec AS d]`) and a narrow filter on one tenant, about 2% of the corpus (`(@tenant_id:{<id>})=>[KNN 10 @vector $vec AS d]`), each with `RETURN 2 doc_id d SORTBY d DIALECT 2 LIMIT 0 10`. Query *i* filters on tenant `i mod 50`. Each client is a separate OS process with one connection, starting at a different offset in the 500 queries, with one warm-up query before the clock starts. The sweep uses 1, 32, and 256 clients for 10 s each. Clients are concurrent connections and are separate from the engine's cores: the engine keeps its 24 cores for every client count. The blog post reports 1 and 32 clients, and the 256-client results are in `published/`. ops/s is completed queries divided by elapsed time.
-- **What the harness returns versus LlamaIndex:** the filter and KNN clause match what LlamaIndex sends. LlamaIndex's `RedisVectorStore.query()` with `similarity_top_k=10` and a `tenant_id` filter sends `FT.SEARCH llama_index "@tenant_id:{7}=>[KNN 10 @vector $vector AS vector_distance]" RETURN 5 id doc_id text _node_content vector_distance SORTBY vector_distance ASC DIALECT 2 LIMIT 0 10` (captured with `MONITOR`). The harness returns only `doc_id` and the distance. Returning the extra fields adds work on both engines, and we did not measure how much it changes the ratios.
+- **What the harness returns versus LlamaIndex:** the filter and KNN clause match what LlamaIndex sends. LlamaIndex's `RedisVectorStore.query()` with `similarity_top_k=10` and a `tenant_id` filter sends `FT.SEARCH llama_index "@tenant_id:{7}=>[KNN 10 @vector $vector AS vector_distance]" RETURN 5 id doc_id text _node_content vector_distance SORTBY vector_distance ASC DIALECT 2 LIMIT 0 10` (captured with `MONITOR` in a separate step; `MONITOR` was off during every timed run). The harness returns only `doc_id` and the distance. Returning the extra fields adds work on both engines, and we did not measure how much it changes the ratios.
 - **Recall:** recall@10 against the first Redis FLAT build, which is exact KNN, scored on every build. As a check on that ground truth, `summarize.py` also scores Redis FLAT against an exact numpy top-10 when the corpus is in `data/`.
 - **Replication:** a fresh replica with the primary's image and flags runs `REPLICAOF`. `T_data_sync` ends when `master_link_status` is `up`, `master_sync_in_progress` is 0, and `DBSIZE` matches the primary. `T_index_ready` ends when the replica's index reports ready. Redis's default 5 s `repl-diskless-sync-delay` is included.
 - **Engines:** Redis runs as `redis-server --io-threads 24 --search-workers 16 --search-min-operation-workers 16 --save "" --appendonly no`. Dragonfly runs as `dragonfly --proactor_threads=24 --serialize_hnsw_index --deserialize_hnsw_index --dbfilename=`. Both get `--ulimit memlock=-1` and host networking, and persistence is off on both.
